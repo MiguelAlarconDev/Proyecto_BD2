@@ -41,6 +41,7 @@ Detalle completo en [docs/architecture.md](docs/architecture.md).
 - FastAPI 0.165
 - Uvicorn (servidor ASGI)
 - Pydantic / pydantic-settings (validación y configuración)
+- PyMongo 4.20 (MongoDB Atlas)
 - pytest + FastAPI TestClient (pruebas)
 
 ## Estructura de carpetas
@@ -55,7 +56,9 @@ Proyecto_BD2/
 │   │   ├── core/
 │   │   │   ├── __init__.py
 │   │   │   └── config.py        # Configuración desde variables de entorno
-│   │   ├── database/            # Conexiones (pendiente)
+│   │   ├── database/
+│   │   │   ├── __init__.py
+│   │   │   └── mongo_portuario.py  # Conexión a MongoDB Atlas portuario
 │   │   ├── adapters/            # Traducción de esquemas externos (pendiente)
 │   │   ├── repositories/        # Acceso a datos (pendiente)
 │   │   ├── models/              # Modelos de dominio (pendiente)
@@ -67,12 +70,21 @@ Proyecto_BD2/
 │   │       ├── __init__.py
 │   │       ├── root.py          # GET /
 │   │       └── health.py        # GET /api/v1/health
+│   ├── scripts/
+│   │   ├── __init__.py
+│   │   └── inspect_mongo_portuario.py  # Inspección de solo lectura del dataset
 │   ├── tests/
 │   │   ├── __init__.py
-│   │   └── test_health.py
+│   │   ├── conftest.py                 # Opción --run-integration
+│   │   ├── test_health.py
+│   │   ├── test_mongo_portuario.py     # Unitarias con mocks
+│   │   ├── test_inspect_mongo_portuario.py
+│   │   └── test_mongo_portuario_integration.py  # Reales (explícitas)
 │   └── requirements.txt
 ├── docs/
-│   └── architecture.md
+│   ├── architecture.md
+│   └── database/
+│       └── mongodb-portuario.md        # Esquema real y calidad de datos
 ├── .env.example
 ├── .gitignore
 ├── pytest.ini
@@ -161,19 +173,38 @@ python -m pytest
 ```
 
 La configuración (`pytest.ini`) define la ruta de las pruebas y el `pythonpath`.
+La suite por defecto **no** accede a Internet ni requiere credenciales: usa mocks.
+
+Las pruebas de integración contra MongoDB Atlas son explícitas y necesitan `.env`:
+
+```powershell
+python -m pytest --run-integration -m integration
+```
+
+## Inspección del dataset portuario
+
+Script de **solo lectura** que resume campos, tipos BSON y calidad de datos de la
+colección portuaria, sin imprimir credenciales ni exportar el dataset:
+
+```powershell
+python -m backend.scripts.inspect_mongo_portuario --samples 5
+```
+
+Los resultados están documentados en [docs/database/mongodb-portuario.md](docs/database/mongodb-portuario.md).
 
 ## Estado actual del desarrollo
 
 **Fase 1 — Inicialización y estructura base del backend: completada.**
+**Fase 2.1 — Conexión e inspección de MongoDB Atlas portuario: completada.**
 
 - [x] Estructura modular del backend
 - [x] Aplicación FastAPI con Swagger y ReDoc
 - [x] Endpoints `/` y `/api/v1/health`
 - [x] Configuración por variables de entorno (`.env.example`)
 - [x] Pruebas automatizadas
+- [x] Conexión a MongoDB Atlas portuario (solo lectura) y documentación del esquema real
+- [ ] Modelos, adaptador y repositorio portuarios (Fase 2.2)
 - [ ] Conexión a MongoDB Atlas agrícola (pendiente de credenciales y esquema)
-- [ ] Conexión a MongoDB Atlas portuario (desplegado; pendiente de credenciales y esquema)
 - [ ] Conexión a PostgreSQL en Supabase (pendiente)
-- [ ] Adaptadores, repositorios y modelos según esquemas reales
 - [ ] Lógica de negocio agroexportadora
 - [ ] Frontend

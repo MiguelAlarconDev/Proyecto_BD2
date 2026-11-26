@@ -1,4 +1,4 @@
-# AgroPort Ica - Backend (Fase 1)
+# AgroPort Ica - Backend
 # Python 3.14
 
 # Framework web y servidor ASGI
@@ -7,6 +7,10 @@ uvicorn==0.54.0
 
 # Configuración mediante variables de entorno / .env
 pydantic-settings==2.16.3
+
+# MongoDB Atlas (portuario). dnspython es necesario para URIs mongodb+srv://
+pymongo==4.20.2
+dnspython==2.9.2
 
 # Pruebas automatizadas (httpx es requerido por fastapi.testclient)
 pytest==9.2.0

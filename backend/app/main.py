@@ -4,9 +4,13 @@ Ejecución local (desde la raíz del repositorio):
     uvicorn backend.app.main:app --reload
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from backend.app.core.config import Settings, get_settings
+from backend.app.database.mongo_portuario import MongoPortuarioClient
 from backend.app.routers import health, root
 
 DESCRIPTION = (
@@ -14,6 +18,14 @@ DESCRIPTION = (
     "región Ica. Integra información agrícola y portuaria (MongoDB Atlas) con la "
     "información generada por el sistema (PostgreSQL en Supabase)."
 )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # No se conecta al iniciar: el cliente portuario es diferido y la API debe
+    # arrancar aunque MongoDB no esté configurado o disponible.
+    yield
+    app.state.mongo_portuario.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -27,8 +39,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.mongo_portuario = MongoPortuarioClient.from_settings(settings)
 
     app.include_router(root.router)
     app.include_router(health.router, prefix=settings.api_prefix)

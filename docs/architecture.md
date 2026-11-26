@@ -127,6 +127,8 @@ nombres anteriores son **orientativos**. Se definirán junto con los esquemas re
 | Estructura de capas | Creada (Fase 1) |
 | Configuración por entorno | Implementada |
 | Endpoints `/` y `/api/v1/health` | Implementados |
-| Conexiones a BD | Pendientes |
-| Adaptadores / repositorios / modelos | Pendientes de esquemas reales |
+| Conexión MongoDB portuario | Implementada en la Fase 2.1 (`database/mongo_portuario.py`, solo lectura) |
+| Esquema portuario real | Documentado en [database/mongodb-portuario.md](database/mongodb-portuario.md) |
+| Conexiones MongoDB agrícola / PostgreSQL | Pendientes |
+| Adaptadores / repositorios / modelos | Portuario: Fase 2.2. Agrícola: pendiente del esquema |
 | Lógica de negocio | Pendiente |
