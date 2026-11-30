@@ -1,0 +1,80 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login | AgroPort</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <main class="login-container">
+
+        <section class="welcome-panel">
+            <div class="logo">⚓ AGROPORT</div>
+
+            <div class="welcome-content">
+                <img src="img/WhatsApp Image 2026-11-29 at 13.23.26.jpeg" alt="Imagen de bienvenida">
+            </div>
+
+            <span class="welcome-footer">
+                Sistema de Gestión Portuaria © 2026
+            </span>
+        </section>
+
+        <section class="form-panel">
+
+            <div class="login-form">
+
+
+                <h2>¡Bienvenido!</h2>
+                <p class="subtitle">
+                    Ingresa tus credenciales para continuar.
+                </p>
+
+                <form id="loginForm">
+
+                    <label for="email">Correo electrónico</label>
+                    <input
+                        type="email"
+                        id="email"
+                        placeholder="usuario@correo.com"
+                        required
+                    >
+
+                    <label for="password">Contraseña</label>
+                    <input
+                        type="password"
+                        id="password"
+                        placeholder="Ingresa tu contraseña"
+                        required
+                    >
+
+                    <div class="options">
+                        <label class="remember">
+                            <input type="checkbox">
+                            Recordarme
+                        </label>
+
+                        <a href="#">¿Olvidaste tu contraseña?</a>
+                    </div>
+
+                    <button type="submit">
+                        Iniciar sesión →
+                    </button>
+
+                </form>
+
+                <p class="security">
+                    🔒 Acceso seguro para usuarios autorizados
+                </p>
+            </div>
+
+        </section>
+
+    </main>
+
+    <script src="js/login.js"></script>
+</body>
+</html>
