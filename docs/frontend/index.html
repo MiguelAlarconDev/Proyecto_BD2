@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Menú de Administración</title>
+  <style>
+    :root {
+      --sidebar-bg: #10283f;
+      --sidebar-hover: #1b3b56;
+      --sidebar-active: #1f6f78;
+      --sidebar-text: #dbe8f1;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Arial, sans-serif;
+      background: #f4f7fa;
+    }
+
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: 250px;
+      display: flex;
+      flex-direction: column;
+      background: var(--sidebar-bg);
+      color: white;
+      box-shadow: 2px 0 12px rgba(0, 0, 0, 0.12);
+    }
+
+    .brand {
+      height: 72px;
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+
+    .menu {
+      list-style: none;
+      margin: 16px 0;
+      padding: 0 12px;
+    }
+
+    .menu a {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      height: 48px;
+      margin: 4px 0;
+      padding: 0 14px;
+      border-radius: 8px;
+      color: var(--sidebar-text);
+      text-decoration: none;
+      transition: background 180ms ease, color 180ms ease;
+    }
+
+    .menu a:hover,
+    .menu a:focus-visible {
+      background: var(--sidebar-hover);
+      color: white;
+      outline: none;
+    }
+
+    .menu a.active {
+      background: var(--sidebar-active);
+      color: white;
+      font-weight: 700;
+    }
+
+    .icon {
+      width: 22px;
+      text-align: center;
+      font-size: 18px;
+    }
+
+    main {
+      margin-left: 250px;
+      padding: 32px;
+    }
+
+    @media (max-width: 700px) {
+      .sidebar {
+        width: 78px;
+      }
+
+      .brand {
+        justify-content: center;
+        padding: 0;
+        font-size: 0;
+      }
+
+      .brand::after {
+        content: "B";
+        font-size: 20px;
+      }
+
+      .menu {
+        padding: 0 8px;
+      }
+
+      .menu a {
+        justify-content: center;
+        padding: 0;
+      }
+
+      .menu span:last-child {
+        display: none;
+      }
+
+      main {
+        margin-left: 78px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar" aria-label="Menú principal">
+    <div class="brand">Administración</div>
+
+    <nav>
+      <ul class="menu">
+        <li>
+          <a href="#dashboard" class="active" aria-current="page">
+            <span class="icon" aria-hidden="true">▦</span>
+            <span>Dashboard</span>
+          </a>
+        </li>
+        <li>
+          <a href="#terminales">
+            <span class="icon" aria-hidden="true">▣</span>
+            <span>Terminales</span>
+          </a>
+        </li>
+        <li>
+          <a href="#embarcaderos">
+            <span class="icon" aria-hidden="true">⚓</span>
+            <span>Embarcaderos</span>
+          </a>
+        </li>
+        <li>
+          <a href="#usuarios">
+            <span class="icon" aria-hidden="true">♟</span>
+            <span>Usuarios</span>
+          </a>
+        </li>
+        <li>
+          <a href="#reportes">
+            <span class="icon" aria-hidden="true">▥</span>
+            <span>Reportes</span>
+          </a>
+        </li>
+        <li>
+          <a href="#configuracion">
+            <span class="icon" aria-hidden="true">⚙</span>
+            <span>Configuración</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main>
+    <h1>Panel principal</h1>
+  </main>
+</body>
+</html>
