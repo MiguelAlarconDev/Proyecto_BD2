@@ -206,7 +206,8 @@ Sin problemas ✅:
 
 ## 9. Propuesta preliminar de normalización mediante adaptadores 💡
 
-Es solo una propuesta para la Fase 2.2. **No está implementada.**
+Propuesta original de la Fase 2.1. La implementación de la Fase 2.2 se describe
+en §12; donde difiere de esta propuesta, prevalece §12.
 
 1. **Modelo interno `TerminalPortuario`** con nombres en `snake_case` y tipos nativos:
    - `fecha_corte` como `date`, convertida desde `"AAAAMMDD"`.
@@ -238,6 +239,7 @@ Es solo una propuesta para la Fase 2.2. **No está implementada.**
 |---|---|
 | Creación | Diferida: no hay red al importar ni al iniciar FastAPI (`connect=False`) |
 | Reutilización | Un único `MongoClient` (con su pool) por instancia; se guarda en `app.state.mongo_portuario` |
+| Concurrencia | `threading.Lock` con doble verificación en la creación diferida; `close()` desvincula el cliente bajo el mismo lock (un solo cierre, sin clientes huérfanos). Probado con barreras y un lock instrumentado (Fase 2.2) |
 | Tiempos de espera | Selección de servidor 5 s, conexión 5 s, socket 20 s; `maxPoolSize=20` |
 | Lecturas | `retryReads=True`, `readPreference=primaryPreferred`, y `run()` reintenta 2 veces los `AutoReconnect` |
 | Errores | `MongoPortuarioConfigError`, `MongoPortuarioAuthError`, `MongoPortuarioConnectionError` y la base `MongoPortuarioError` |
@@ -261,3 +263,75 @@ Riesgo residual:
 
 Recomendación pendiente: rotar la contraseña y restringir el acceso de red al
 cerrar el proyecto o antes de usar datos que no sean públicos.
+
+## 12. Modelo y adaptador implementados (Fase 2.2)
+
+- Modelo: `backend/app/models/terminal_portuario.py` → `TerminalPortuario` (Pydantic, inmutable, `extra="forbid"`).
+- Adaptador: `backend/app/adapters/portuario_adapter.py` → `adaptar_documento()` y `adaptar_documentos()`.
+
+Se eligió **Pydantic** (ya presente con FastAPI) frente a dataclasses por su
+validación declarativa (rangos, patrones, enumeraciones), sus errores
+estructurados por campo y su serialización directa hacia la API.
+
+### 12.1 Mapeo de los 28 campos (ninguno descartado)
+
+| Campo MongoDB | Atributo del modelo | Transformación |
+|---|---|---|
+| `_id` | `id` | `ObjectId` → `str`; identificador único del **registro** |
+| `ID_TERMINAL` | `correlativo_origen` | Se conserva; **no** se usa como identidad |
+| `FECHA_CORTE` | `fecha_corte` | `"AAAAMMDD"` → `date` (también acepta `date` BSON) |
+| `CODIGO_PUERTO` | `codigo_puerto` | Texto limpio; no se asume único |
+| `NOMBRE_TERMINAL` | `nombre_terminal` | Espacios recortados; **no** se cambia el uso de mayúsculas (riesgo con siglas) |
+| `LABEL_TERMINAL` | `etiqueta_terminal` | Texto limpio, opcional |
+| `TIPO_TERMINAL` | `tipo_terminal` | Catálogo de 13 formas; `Terminal portuario` → `Terminal Portuario` |
+| `ID_DEPARTAMENTO` | `codigo_departamento` + `departamento` | Código de 2 dígitos con ceros; nombre según catálogo INEI (`None` para `99`) |
+| `ID_PROVINCIA` | `codigo_provincia` | 4 dígitos o `None` (`-`) |
+| `ID_DISTRITO` | `codigo_distrito` | 6 dígitos o `None` (`-`) |
+| `LOCALIDAD` | `localidad` | Texto limpio |
+| `LATITUD` / `LONGITUD` | `latitud` / `longitud` | Número finito en rango **global** (±90 / ±180); no se asume Perú |
+| `AMBITO` | `ambito` | Enum `Marítimo`/`Fluvial`/`Lacustre` (`Maritimo` unificado) |
+| `USO` | `uso` | Enum `Público`/`Privado` (`Publico` unificado) |
+| `ALCANCE` | `alcance` | Enum o `None` |
+| `TRAFICO` | `trafico` | Lista: separada por comas fuera de paréntesis, errata `Fracionada` corregida, primera letra en mayúscula, sin repetidos |
+| `ACTIVIDAD` / `SUBACTIVIDAD` | `actividad` / `subactividad` | Catálogo observado; "sin dato" → `None` |
+| `ESTADO` | `estado_base` + `estado_observaciones` | `Operativo (sin uso, inicio adecuación)` → `Operativo` + `["sin uso", "inicio adecuación"]` |
+| `ESTADO_CONSERVACION` | `estado_conservacion` | Enum o `None` ("Información no disponible") |
+| `TITULARIDAD` | `titularidad` | Enum de 3 valores |
+| `ADMINISTRADOR` | `administrador` | Texto; `POR DEFINIR` → `None` |
+| `ES_CONCES` | `es_concesionado` | `"1"`→`True`, `"0"`→`False`, `"-1"`→`None` (*no aplica*: los 375 casos son de titularidad Privado) |
+| `TR_CABOTAJE` / `INFRA_BASICA` / `AUTORIZADO` | `transporte_cabotaje` / `infraestructura_basica` / `autorizado` | Solo `Si`/`SI`/`No` → booleano; `Realiza actividad` y "sin dato" → `None` |
+| `SPN` | `spn` + `spn_observaciones` | Parte `Si`/`No` → booleano; paréntesis → observaciones |
+
+Atributos adicionales de trazabilidad:
+- `valores_originales`: valor crudo de cada campo cuya normalización lo cambió.
+- `advertencias`: problemas no bloqueantes, como la inconsistencia `ES_CONCES`/`TITULARIDAD`, un código de departamento fuera del catálogo o una categoría abierta desconocida.
+
+**No disponible en el dataset:** nombres de provincia y distrito. Solo hay
+códigos, y no se derivan nombres sin un catálogo oficial completo incorporado.
+
+### 12.2 Política de errores
+
+| Situación | Resultado |
+|---|---|
+| Campo obligatorio ausente, nulo, vacío o "sin dato" | `PortuarioAdapterError` |
+| Tipo inesperado (p. ej. `LATITUD` texto, `ID_TERMINAL` bool) | `PortuarioAdapterError` |
+| Fecha inexistente o con otro formato | `PortuarioAdapterError` |
+| Coordenada no finita o fuera de rango global | `PortuarioAdapterError` |
+| Valor desconocido en categoría **cerrada** (ámbito, uso, alcance, titularidad, conservación, `ES_CONCES`) | `PortuarioAdapterError` |
+| Valor desconocido en categoría **abierta** (tipo, actividad, subactividad, tráfico) | Se conserva el texto + advertencia |
+| Indicador con texto no Sí/No | `None` + advertencia + valor original |
+
+Campos obligatorios: `_id`, `ID_TERMINAL`, `FECHA_CORTE`, `CODIGO_PUERTO`,
+`NOMBRE_TERMINAL`, `TIPO_TERMINAL`, `ID_DEPARTAMENTO`, `AMBITO`, `USO`,
+`TRAFICO`, `ESTADO`, `LATITUD` y `LONGITUD`. El resto es opcional.
+
+`adaptar_documentos()` devuelve los terminales válidos **y** la lista de
+errores; ningún documento se descarta en silencio.
+
+### 12.3 Validación pendiente
+
+Se validó con los 5 documentos reales representativos y con variantes
+construidas a partir de valores observados. **Falta ejecutarlo contra los 661
+documentos**: Atlas rechazó el handshake TLS en los 3 nodos durante la Fase 2.2.
+También falta completar el diccionario de erratas de `TRAFICO`, porque sus 81
+valores originales no se conservaron en la inspección de la Fase 2.1.

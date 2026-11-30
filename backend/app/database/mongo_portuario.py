@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -94,6 +95,10 @@ class MongoPortuarioClient:
         self._client_factory = client_factory
         self._sleep = sleep
         self._client: MongoClient | None = None
+        # Protege la creación diferida y el cierre del cliente. FastAPI ejecuta las
+        # rutas síncronas en un pool de hilos: sin este lock, dos peticiones
+        # simultáneas podrían crear dos MongoClient y dejar uno sin cerrar.
+        self._lock = threading.Lock()
 
     @classmethod
     def from_settings(cls, settings: Settings) -> MongoPortuarioClient:
@@ -137,8 +142,10 @@ class MongoPortuarioClient:
 
     # -------------------------------------------------------------- conexión
     def _get_client(self) -> MongoClient:
-        if self._client is not None:
-            return self._client
+        # Lectura rápida sin lock: la asignación de atributos es atómica en CPython.
+        client = self._client
+        if client is not None:
+            return client
 
         if not self.is_configured:
             raise MongoPortuarioConfigError(
@@ -146,22 +153,26 @@ class MongoPortuarioClient:
                 + ", ".join(self.missing_settings)
             )
 
-        factory = self._client_factory or MongoClient
-        try:
-            self._client = factory(
-                self._uri,
-                serverSelectionTimeoutMS=SERVER_SELECTION_TIMEOUT_MS,
-                connectTimeoutMS=CONNECT_TIMEOUT_MS,
-                socketTimeoutMS=SOCKET_TIMEOUT_MS,
-                maxPoolSize=MAX_POOL_SIZE,
-                appname=APP_NAME,
-                retryReads=True,
-                readPreference=READ_PREFERENCE,
-                connect=False,  # sin red hasta la primera operación
-            )
-        except (InvalidURI, ConfigurationError, ValueError) as exc:
-            raise self._translate(exc) from None
-        return self._client
+        with self._lock:
+            # Doble verificación: otro hilo pudo crearlo mientras esperábamos el lock.
+            if self._client is not None:
+                return self._client
+            factory = self._client_factory or MongoClient
+            try:
+                self._client = factory(
+                    self._uri,
+                    serverSelectionTimeoutMS=SERVER_SELECTION_TIMEOUT_MS,
+                    connectTimeoutMS=CONNECT_TIMEOUT_MS,
+                    socketTimeoutMS=SOCKET_TIMEOUT_MS,
+                    maxPoolSize=MAX_POOL_SIZE,
+                    appname=APP_NAME,
+                    retryReads=True,
+                    readPreference=READ_PREFERENCE,
+                    connect=False,  # sin red hasta la primera operación
+                )
+            except (InvalidURI, ConfigurationError, ValueError) as exc:
+                raise self._translate(exc) from None
+            return self._client
 
     def get_database(self) -> Database:
         return self._get_client()[self._database_name]
@@ -199,12 +210,17 @@ class MongoPortuarioClient:
         raise AssertionError("inalcanzable")  # pragma: no cover
 
     def close(self) -> None:
-        """Cierra el cliente y su pool. Es idempotente."""
-        if self._client is not None:
-            try:
-                self._client.close()
-            finally:
-                self._client = None
+        """Cierra el cliente y su pool. Es idempotente y seguro entre hilos.
+
+        El cliente se desvincula bajo el lock, de modo que solo un hilo lo cierra
+        y una creación concurrente no puede quedar huérfana. Una operación que
+        esté en curso con el cliente cerrado fallará con un error traducido; el
+        siguiente uso creará un cliente nuevo.
+        """
+        with self._lock:
+            client, self._client = self._client, None
+            if client is not None:
+                client.close()
 
     def __enter__(self) -> MongoPortuarioClient:
         return self
