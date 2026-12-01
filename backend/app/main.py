@@ -13,7 +13,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.database.mongo_agricola import MongoAgricolaClient
 from backend.app.database.mongo_portuario import MongoPortuarioClient
 from backend.app.database.postgresql import PostgreSQLClient
-from backend.app.routers import health, root
+from backend.app.routers import database, health, root
 
 DESCRIPTION = (
     "API del sistema **AgroPort Ica** para la planificación agroexportadora de la "
@@ -55,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(root.router)
     app.include_router(health.router, prefix=settings.api_prefix)
+    app.include_router(database.router, prefix=settings.api_prefix)
 
     return app
 

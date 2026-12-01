@@ -39,6 +39,12 @@ Otros integrantes del equipo despliegan y administran las tres bases de datos.
 El backend no crea colecciones ni importa datasets. Tampoco define el esquema de
 las fuentes MongoDB, sino que se adapta a los esquemas reales que reciba.
 
+**Decisión de arquitectura (Fase 2.6):** los esquemas y su administración quedan **fuera
+del alcance del backend**. Esto incluye tablas, colecciones, fragmentaciones,
+restricciones, triggers, roles, permisos y políticas RLS. El backend se adapta a lo
+existente y no lo modifica. Los problemas de integridad y seguridad detectados (ver
+`database/*.md`) se comunican a los responsables de cada base.
+
 ## 3. Capas del backend y separación de responsabilidades
 
 | Capa | Carpeta | Responsabilidad | Prohibido |
@@ -117,8 +123,62 @@ nombres anteriores son **orientativos**. Se definirán junto con los esquemas re
 - La aplicación debe iniciar aunque las variables estén vacías. Las conexiones se
   establecerán de forma diferida y cada integración informará su propio estado.
 - El endpoint `/api/v1/health` solo indica que la aplicación está en ejecución.
-  Un futuro chequeo de conectividad por base de datos será un endpoint separado y
-  reportará estados reales, no simulados.
+- `GET /api/v1/database/status` (Fase 2.6) comprueba la disponibilidad **real** de las
+  tres bases desde la misma instancia.
+
+### 8.1 Diseño de `/database/status`
+
+```text
+routers/database.py ── asyncio.gather ──► run_in_threadpool(check_database, cliente) ×3
+                                              │  (pool de hilos acotado de Starlette)
+services/database_status.py                    ├─ app.state.mongo_agricola.ping()
+  check_database(): not_configured | ping      ├─ app.state.mongo_portuario.ping()
+  build_response(): estado general + resumen   └─ app.state.postgresql.ping()  (SELECT 1)
+schemas/database_status.py: contrato Pydantic
+```
+
+- **Reutiliza los tres clientes de `app.state`.** No crea clientes ni duplica lógica de
+  conexión, y mantiene sus timeouts y reintentos acotados.
+- **Concurrencia sencilla.** Los clientes son síncronos, así que cada ping corre en el pool de
+  hilos de Starlette mediante `run_in_threadpool`: no se bloquea el event loop y hay
+  exactamente tres tareas por petición. Una prueba con `threading.Barrier(3)` demuestra que
+  corren a la vez.
+- **Aislamiento.** `check_database()` nunca lanza excepciones: cualquier fallo, sea una
+  excepción segura del cliente o una inesperada, se convierte en `unavailable` con un mensaje
+  genérico. En el log solo se registra el tipo de excepción, y los clientes ya registran el
+  detalle sanitizado.
+- **Latencia** con `time.perf_counter()` (monotónico), solo para pings exitosos.
+  **`checked_at`** se genera en UTC.
+- **Contrato:** `DatabaseStatusResponse` → `status` (`healthy` | `degraded` | `unavailable`),
+  `databases.{agricola,portuario,postgresql}` → `{status, latency_ms, message}`,
+  `summary {total, connected, unavailable}` y `checked_at`.
+- **HTTP 200** para `healthy` y `degraded`; **503** para `unavailable`.
+- **Respuesta pública sin datos sensibles.** Solo nombres lógicos (`agricola`, `portuario`,
+  `postgresql`), nunca los nombres internos de bases o colecciones.
+
+**Resultados reales (2026-11-30, una instancia, 7 llamadas):** las 7 fueron `healthy`
+(3/3, HTTP 200).
+
+| Medida | MongoDB agrícola | MongoDB portuario | PostgreSQL |
+|---|---|---|---|
+| Primera llamada (incluye DNS, TLS y autenticación) | 1,9–3,9 s | 2,7–5,6 s | 2,2–2,5 s |
+| Llamadas siguientes (pool de PyMongo reutilizado) | ~100–130 ms | ~95–130 ms | ~1,8–2,1 s |
+
+Tiempo total de cada llamada siguiente: ~1,8–2,1 s, el máximo de las tres y no su suma.
+PostgreSQL domina porque el cliente abre una conexión TLS nueva al pooler en cada operación
+(decisión de la Fase 2.5: sin pool en el cliente). En estas ejecuciones no apareció el error
+TLS intermitente de MongoDB observado en fases anteriores, pero no se descarta que reaparezca.
+En ese caso, la base afectada aparecería como `unavailable` y el estado general como
+`degraded`.
+
+**Pruebas (Fase 2.6):** 357 pruebas ordinarias aprobadas (32 nuevas para este endpoint, sin
+red) y **18 pruebas de integración aprobadas en dos ejecuciones completas**: las 17 anteriores
+más `test_database_status_integration.py`, que llama al endpoint con las tres bases reales.
+
+**Peor caso de duración:** lo fijan los timeouts existentes de cada cliente. En MongoDB son
+5 s de selección de servidor con hasta 2 reintentos ante errores transitorios; en PostgreSQL,
+10 s de conexión. No se añadió una caché ni otro timeout global, porque un hilo en curso no
+puede cancelarse.
 
 ## 9. Estado
 
@@ -131,6 +191,7 @@ nombres anteriores son **orientativos**. Se definirán junto con los esquemas re
 | Esquema portuario real | Documentado en [database/mongodb-portuario.md](database/mongodb-portuario.md) |
 | Conexión MongoDB agrícola | Implementada en la Fase 2.3 (`database/mongo_agricola.py`, solo lectura, multicolección) |
 | Esquema agrícola real y fragmentación | Documentados en [database/mongodb-agricola.md](database/mongodb-agricola.md) |
+| Verificación conjunta (`GET /api/v1/database/status`) | Implementada en la Fase 2.6; 3/3 conectadas en la integración real |
 | Conexión PostgreSQL | Implementada en la Fase 2.5 (`database/postgresql.py`, psycopg 3 sin ORM, TLS, transacciones `READ ONLY` por defecto) |
 | Esquema PostgreSQL real y fragmentaciones | Documentados en [database/postgresql-supabase.md](database/postgresql-supabase.md) (estructura validada; tablas vacías) |
 | Adaptadores / repositorios / modelos | Portuario: Fase 2.2. Agrícola: pendiente (esquema ya documentado) |

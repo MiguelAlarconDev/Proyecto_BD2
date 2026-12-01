@@ -67,12 +67,15 @@ Proyecto_BD2/
 │   │   ├── models/              # Modelos de dominio (pendiente)
 │   │   ├── schemas/
 │   │   │   ├── __init__.py
-│   │   │   └── health.py        # Esquemas de respuesta de / y /health
-│   │   ├── services/            # Lógica de negocio (pendiente)
+│   │   │   ├── health.py        # Esquemas de respuesta de / y /health
+│   │   │   └── database_status.py  # Contrato de /database/status
+│   │   ├── services/
+│   │   │   └── database_status.py  # Ping concurrente de las tres bases
 │   │   └── routers/
 │   │       ├── __init__.py
 │   │       ├── root.py          # GET /
-│   │       └── health.py        # GET /api/v1/health
+│   │       ├── health.py        # GET /api/v1/health
+│   │       └── database.py      # GET /api/v1/database/status
 │   ├── scripts/
 │   │   ├── __init__.py
 │   │   ├── inspect_mongo_agricola.py   # Inspección y validación de fragmentos agrícolas
@@ -83,6 +86,8 @@ Proyecto_BD2/
 │   │   ├── __init__.py
 │   │   ├── conftest.py                 # Opción --run-integration
 │   │   ├── test_health.py
+│   │   ├── test_database_status.py     # Unitarias (clientes falsos)
+│   │   ├── test_database_status_integration.py  # Real: las tres bases a la vez
 │   │   ├── test_mongo_portuario.py     # Unitarias con mocks
 │   │   ├── test_inspect_mongo_portuario.py
 │   │   ├── test_mongo_portuario_integration.py  # Reales (explícitas)
@@ -172,12 +177,87 @@ uvicorn backend.app.main:app --reload
 |---|---|---|---|
 | GET | `/` | Información básica de la API | `{"proyecto": "AgroPort Ica", "mensaje": "API funcionando correctamente"}` |
 | GET | `/api/v1/health` | Estado de la aplicación | `{"status": "ok", "service": "agroport-backend"}` |
+| GET | `/api/v1/database/status` | Disponibilidad real de las tres bases de datos | Ver abajo (200 o 503) |
 | GET | `/docs` | Documentación Swagger UI | HTML |
 | GET | `/redoc` | Documentación ReDoc | HTML |
 | GET | `/openapi.json` | Esquema OpenAPI | JSON |
 
 > El health check solo confirma que la aplicación está en ejecución. **No** verifica
-> la conectividad con las bases de datos.
+> la conectividad con las bases de datos; para eso está `/api/v1/database/status`.
+
+## Estado de las bases de datos
+
+`GET {API_PREFIX}/database/status` (por defecto `/api/v1/database/status`) hace un ping
+real y de **solo lectura** a las tres bases desde la misma instancia de FastAPI:
+
+- **MongoDB agrícola y portuario:** comando `ping`.
+- **PostgreSQL:** `SELECT 1` en una transacción `READ ONLY`.
+
+| | `/api/v1/health` | `/api/v1/database/status` |
+|---|---|---|
+| Qué comprueba | Que el proceso responde | Que cada base de datos responde |
+| Consulta bases de datos | No | Sí (ping de lectura) |
+| Código HTTP | Siempre 200 | 200 (`healthy`/`degraded`) o 503 (`unavailable`) |
+| Duración típica | Milisegundos | ~2 s (domina PostgreSQL, ver limitaciones) |
+
+**Estados por base:** `connected`, `unavailable` (el ping falló) o `not_configured` (faltan
+variables; no se intenta conectar). Las dos últimas cuentan como no disponibles en el resumen.
+`latency_ms` solo tiene valor si el ping fue exitoso; si no, es `null`.
+
+**Estado general:** `healthy` (3/3 conectadas, HTTP 200), `degraded` (1 o 2, HTTP 200) o
+`unavailable` (0, HTTP **503**).
+
+Uso:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/database/status
+curl -i http://127.0.0.1:8000/api/v1/database/status
+```
+
+Respuesta **real** (2026-11-30, primera llamada de una instancia nueva):
+
+```json
+{
+  "status": "healthy",
+  "databases": {
+    "agricola":   {"status": "connected", "latency_ms": 1869.8, "message": null},
+    "portuario":  {"status": "connected", "latency_ms": 2693.8, "message": null},
+    "postgresql": {"status": "connected", "latency_ms": 2178.7, "message": null}
+  },
+  "summary": {"total": 3, "connected": 3, "unavailable": 0},
+  "checked_at": "2026-12-01T01:02:03.443816Z"
+}
+```
+
+**Resultados reales y pruebas (Fase 2.6):**
+
+- Las tres conexiones se verificaron **simultáneamente** desde una misma instancia.
+- **7 llamadas reales**, todas `healthy` (3/3, HTTP 200).
+- **357 pruebas ordinarias aprobadas**, sin red y con 18 de integración omitidas por defecto.
+- **18 pruebas de integración aprobadas en dos ejecuciones completas**: las 17 anteriores más
+  la de este endpoint con las tres bases reales.
+
+**Limitaciones:**
+
+- Las llamadas siguientes tardan **~2 s**. Domina PostgreSQL, que abre una conexión TLS nueva
+  en cada operación (sin pool en el cliente); MongoDB responde en ~100 ms al reutilizar su pool.
+- La primera llamada de una instancia tarda más (2–6 s), porque incluye DNS, TLS y
+  autenticación.
+- En el peor caso, la duración la fijan los timeouts de cada cliente: 5 s de selección de
+  servidor en MongoDB, con hasta 2 reintentos, y 10 s de conexión en PostgreSQL. No hay caché
+  ni timeout global.
+- El error TLS intermitente de MongoDB **no apareció** en estas ejecuciones, pero **no se
+  considera resuelto**. Si reaparece, la base afectada se informa como `unavailable` y el
+  estado general como `degraded`.
+
+La respuesta nunca incluye URIs, usuarios, hosts, IP, referencias de proyecto, nombres de
+bases o colecciones ni excepciones. Ante un fallo solo se devuelve
+`"message": "Conexión no disponible."` o `"Configuración ausente."`. Más detalles en
+[docs/architecture.md §8](docs/architecture.md).
+
+> Los esquemas, colecciones, fragmentaciones, roles y permisos de las tres bases los
+> administran los integrantes responsables de cada una. Quedan **fuera del alcance del
+> backend**, que se adapta a los esquemas existentes y no los modifica.
 
 ## Ejecución de pruebas
 
@@ -256,6 +336,7 @@ Los resultados están documentados en [docs/database/mongodb-agricola.md](docs/d
 **Fase 2.3 — Conexión e inspección de MongoDB Atlas agrícola: completada.**
 **Fase 2.4 — Revalidación de MongoDB Atlas portuario: completada.**
 **Fase 2.5 — Conexión e inspección de PostgreSQL (Supabase): completada (tablas vacías).**
+**Fase 2.6 — Verificación conjunta de las tres bases (`/api/v1/database/status`): completada.**
 
 - [x] Estructura modular del backend
 - [x] Aplicación FastAPI con Swagger y ReDoc
