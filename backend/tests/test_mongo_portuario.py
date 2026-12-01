@@ -4,6 +4,7 @@ Ninguna prueba de este archivo accede a la red.
 """
 
 import logging
+import traceback
 from unittest.mock import MagicMock
 
 import pytest
@@ -249,7 +250,7 @@ def test_errores_no_exponen_credenciales(exc: Exception, caplog: pytest.LogCaptu
     err = info.value
     assert SECRET not in str(err)
     assert SECRET not in repr(err)
-    assert err.__cause__ is None and err.__suppress_context__  # sin excepción original encadenada
+    assert err.__cause__ is None and err.__context__ is None  # sin excepción original encadenada
     assert SECRET not in caplog.text
 
 
@@ -318,3 +319,74 @@ def test_app_sin_configuracion_mongo_expone_componente_no_configurado() -> None:
     app = create_app(Settings(_env_file=None))
     assert isinstance(app.state.mongo_portuario, MongoPortuarioClient)
     assert not app.state.mongo_portuario.is_configured
+
+
+# ------------------------- regresiones Fase 2.4 (patrones de mongo_agricola)
+def test_atlas_error_8000_generico_no_es_autenticacion() -> None:
+    """Atlas usa 8000 para cualquier error propio (p. ej. $unionWith no soportado)."""
+    exc = OperationFailure("Unable to find bson.D via coll field in $unionWith", code=8000)
+    with pytest.raises(MongoPortuarioError, match="código 8000") as info:
+        make_client(failing_factory(exc)).ping()
+    assert type(info.value) is MongoPortuarioError
+
+
+def test_atlas_8000_con_mensaje_de_autenticacion_si_es_autenticacion() -> None:
+    exc = OperationFailure("bad auth : authentication failed", code=8000)
+    with pytest.raises(MongoPortuarioAuthError):
+        make_client(failing_factory(exc)).ping()
+
+
+def _assert_sin_secretos(err: BaseException, *extra: str, secretos: tuple[str, ...]) -> None:
+    assert err.__cause__ is None and err.__context__ is None
+    rendered = "".join(traceback.format_exception(err))
+    for text in (str(err), repr(err), repr(err.args), rendered, *extra):
+        for secreto in secretos:
+            assert secreto not in text
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        MagicMock(side_effect=InvalidURI(f"no válida: {URI}")),
+        MagicMock(side_effect=ConfigurationError(f"SRV usuario_prueba:{SECRET}@x")),
+        failing_factory(AutoReconnect(f"tls usuario_prueba:{SECRET}@host")),
+        failing_factory(OperationFailure(f"rechazado {SECRET}", code=2)),
+    ],
+)
+def test_errores_sin_contexto_ni_credenciales_sueltas(
+    factory: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(MongoPortuarioError) as info:
+        make_client(factory).ping()
+    _assert_sin_secretos(info.value, caplog.text, secretos=(SECRET, URI, "usuario_prueba:"))
+
+
+def test_contrasena_codificada_en_url_no_se_expone(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    uri = "mongodb+srv://puerto:p%40ss%2Fw0rd@cluster-ficticio.example.net/"
+    exc = AutoReconnect("cerrado para puerto:p@ss/w0rd y p%40ss%2Fw0rd")
+    client = MongoPortuarioClient(uri, DB, COLL, client_factory=failing_factory(exc),
+                                  sleep=lambda _: None)
+    with pytest.raises(MongoPortuarioError) as info:
+        client.ping()
+    _assert_sin_secretos(info.value, caplog.text, secretos=("p@ss/w0rd", "p%40ss%2Fw0rd"))
+
+
+def test_reintentos_siguen_acotados_y_con_espera() -> None:
+    factory = failing_factory(AutoReconnect("SSL handshake failed"))
+    sleeps: list[float] = []
+    client = MongoPortuarioClient(URI, DB, COLL, client_factory=factory, sleep=sleeps.append)
+    with pytest.raises(MongoPortuarioConnectionError):
+        client.ping()
+    assert factory.return_value.admin.command.call_count == mp.TRANSIENT_RETRIES + 1
+    assert sleeps == [mp.RETRY_BACKOFF_SECONDS * (i + 1) for i in range(mp.TRANSIENT_RETRIES)]
+
+
+def test_tls_no_se_debilita() -> None:
+    factory = MagicMock()
+    make_client(factory).get_database()
+    kwargs = factory.call_args.kwargs
+    for prohibido in ("tls", "ssl", "tlsInsecure", "tlsAllowInvalidCertificates",
+                      "tlsAllowInvalidHostnames", "tlsDisableOCSPEndpointCheck"):
+        assert prohibido not in kwargs

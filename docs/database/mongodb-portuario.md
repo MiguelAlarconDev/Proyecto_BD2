@@ -15,7 +15,7 @@
 | Clúster | `proyecto-db2.coqwhao.mongodb.net` (réplica de 3 nodos) |
 | Base de datos | `sample_mflix` |
 | Colección | `infraestructura_portuaria` |
-| Usuario de la aplicación | `agroport_backend`, rol `readAnyDatabase` (sin privilegios de escritura) |
+| Usuario de la aplicación | `<usuario_portuario>`, rol `readAnyDatabase` (sin privilegios de escritura) |
 | Documentos | **661** (`count_documents`) |
 | Variables de entorno | `MONGODB_PORTUARIO_URI`, `MONGODB_PORTUARIO_DATABASE`, `MONGODB_PORTUARIO_COLLECTION` |
 
@@ -242,14 +242,14 @@ en §12; donde difiere de esta propuesta, prevalece §12.
 | Concurrencia | `threading.Lock` con doble verificación en la creación diferida; `close()` desvincula el cliente bajo el mismo lock (un solo cierre, sin clientes huérfanos). Probado con barreras y un lock instrumentado (Fase 2.2) |
 | Tiempos de espera | Selección de servidor 5 s, conexión 5 s, socket 20 s; `maxPoolSize=20` |
 | Lecturas | `retryReads=True`, `readPreference=primaryPreferred`, y `run()` reintenta 2 veces los `AutoReconnect` |
-| Errores | `MongoPortuarioConfigError`, `MongoPortuarioAuthError`, `MongoPortuarioConnectionError` y la base `MongoPortuarioError` |
-| Credenciales | Mensajes genéricos, logs con la URI ocultada, sin excepción original encadenada, y `repr` sin URI |
+| Errores | `MongoPortuarioConfigError`, `MongoPortuarioAuthError`, `MongoPortuarioConnectionError` y la base `MongoPortuarioError`. Desde la Fase 2.4, el código 8000 de Atlas solo es error de autenticación si el mensaje lo indica (§13.4) |
+| Credenciales | Mensajes genéricos, logs con la URI ocultada y también el usuario y la contraseña sueltos o URL-codificados (Fase 2.4), sin excepción original en `__cause__` **ni en `__context__`** (Fase 2.4), y `repr` sin URI |
 | Cierre | `close()` idempotente, gestor de contexto y cierre automático en el `lifespan` de FastAPI |
 | Health check | `/api/v1/health` **no** consulta MongoDB |
 
 ## 11. Riesgo de seguridad conocido y aceptado temporalmente
 
-La contraseña del usuario `agroport_backend` quedó expuesta en el historial público
+La contraseña del usuario `<usuario_portuario>` quedó expuesta en el historial público
 del repositorio (commit `544445a`, ya eliminado del árbol en `20508d8`). El
 responsable del proyecto decidió **mantener temporalmente esa credencial** mientras
 dure el desarrollo universitario. No es un bloqueo para el desarrollo.
@@ -328,10 +328,181 @@ Campos obligatorios: `_id`, `ID_TERMINAL`, `FECHA_CORTE`, `CODIGO_PUERTO`,
 `adaptar_documentos()` devuelve los terminales válidos **y** la lista de
 errores; ningún documento se descarta en silencio.
 
-### 12.3 Validación pendiente
+### 12.3 Validación pendiente (Fase 2.2) — resuelta en la Fase 2.4 (§13)
 
 Se validó con los 5 documentos reales representativos y con variantes
 construidas a partir de valores observados. **Falta ejecutarlo contra los 661
 documentos**: Atlas rechazó el handshake TLS en los 3 nodos durante la Fase 2.2.
 También falta completar el diccionario de erratas de `TRAFICO`, porque sus 81
 valores originales no se conservaron en la inspección de la Fase 2.1.
+
+## 13. Revalidación (Fase 2.4, 2026-11-30)
+
+Esta sección recoge **hallazgos actuales**. Las secciones 1–12 conservan los hallazgos
+anteriores (Fases 2.1 y 2.2), salvo donde se indica la actualización. Todo se ejecutó en
+**solo lectura** con las credenciales existentes de `.env`, que no se modificaron.
+
+Para repetirla:
+
+```powershell
+python -m pytest backend/tests/test_mongo_portuario_integration.py --run-integration -v
+python -m backend.scripts.validate_portuario_adapter --json revalidacion.json
+```
+
+### 13.1 Conexión real
+
+| Comprobación | Resultado actual |
+|---|---|
+| Ping, base de datos y colección | ✅ `sample_mflix.infraestructura_portuaria` existe (la base tiene 7 colecciones) |
+| Lectura y conteo | ✅ `count_documents` = **661**, y se leyeron 661 documentos con `find` |
+| Pruebas de integración portuarias | 6 ejecuciones: **4 con 3/3 aprobadas y 2 con 2/3** (falló `test_ping_real`) |
+| Error observado en los fallos | `AutoReconnect: SSL handshake failed … shard-00-01 … TLSV1_ALERT_INTERNAL_ERROR`, que persiste tras los 2 reintentos del cliente |
+| Script de revalidación | 3 intentos: los 2 primeros fallaron con el mismo error y el 3.º terminó correctamente (resultados de §13.2–§13.5) |
+
+Registro de ejecuciones de la integración portuaria (2026-11-30), conservado como evidencia:
+
+| # | Resultado | Prueba fallida |
+|---|---|---|
+| 1 | 1 fallida, 2 aprobadas | `test_ping_real` (TLS) |
+| 2 | 3 aprobadas | — |
+| 3 | 1 fallida, 2 aprobadas | `test_ping_real` (TLS) |
+| 4 | 3 aprobadas | — |
+| 5 | 3 aprobadas | — |
+| 6 (validación final) | 3 aprobadas | — |
+
+**La conexión real funciona, pero presenta errores TLS intermitentes cuya causa raíz no
+está confirmada.** Solo se observaron estos hechos: el error es intermitente, siempre se
+nombra el nodo `shard-00-01` y ocurre durante el handshake TLS. Nunca fue un error de
+autenticación ni de configuración. Entre las causas posibles, **no verificadas**, están el
+estado de ese nodo en Atlas, la red local o el proveedor, o la negociación TLS entre
+OpenSSL/Python 3.14 y el clúster. El mismo síntoma apareció en el clúster agrícola
+(Fase 2.3). TLS y la validación de certificados **no se debilitaron**. Ver §13.6.
+
+### 13.2 Inventario actual frente a la referencia histórica
+
+| `FECHA_CORTE` | Referencia (Fase 2.1) | Actual |
+|---|---:|---:|
+| `20221231` | 108 | 108 |
+| `20231231` | 97 | 97 |
+| `20241231` | 151 | 151 |
+| `20251231` | 151 | 151 |
+| `20260630` | 154 | 154 |
+| **Total** | **661** | **661** |
+
+Sin cambios respecto a la referencia.
+
+### 13.3 Permisos del usuario (verificado)
+
+`connectionStatus` con `showPrivileges` (comando de lectura que no requiere privilegios
+de administración) devuelve el rol **`readAnyDatabase@admin`**, sin ninguna acción de
+escritura (`insert`, `update`, `remove`, `create*`, `drop*`, `createIndex`…). El usuario es
+de **solo lectura**. Sigue vigente el riesgo de §11: puede leer todas las bases del clúster.
+
+### 13.4 Correcciones de seguridad aplicadas al cliente
+
+Se aplicaron al cliente portuario los patrones ya probados en `mongo_agricola.py`, sin
+refactorizar ninguno de los dos clientes:
+
+| Problema anterior | Corrección | Regresión |
+|---|---|---|
+| Cualquier `OperationFailure` con código 8000 se informaba como "credenciales rechazadas". Atlas usa 8000 (`AtlasError`) para **cualquier** error propio | Solo los códigos 18 o los mensajes `authentication failed`/`bad auth` cuentan como error de autenticación. Otro 8000 da `MongoPortuarioError` con su código | `test_atlas_error_8000_generico_no_es_autenticacion` |
+| Solo se ocultaban credenciales dentro de una URI `mongodb://` | También se ocultan el usuario y la contraseña de la URI configurada cuando aparecen sueltos o URL-codificados (`p%40ss`) | `test_errores_sin_contexto_ni_credenciales_sueltas`, `test_contrasena_codificada_en_url_no_se_expone` |
+| `raise … from None` ocultaba la excepción original en la traza, pero la **conservaba en `__context__`**, con la URI completa. Sentry o `logging.exception` pueden recorrer esa cadena | El error seguro se lanza **fuera** del `except`: `__cause__` y `__context__` quedan en `None` | Las anteriores y `test_errores_no_exponen_credenciales` (ahora exige `__context__ is None`) |
+
+Se mantienen sin cambios: los reintentos acotados (2, con espera de 0,5 s y 1 s; probado en
+`test_reintentos_siguen_acotados_y_con_espera`) y TLS con validación de certificados (no se
+pasa ninguna opción `tls*`/`ssl*`; probado en `test_tls_no_se_debilita`).
+
+Para verificar que las pruebas detectan los defectos, se ejecutaron contra la versión
+anterior del cliente: **10 fallaron**, y con la versión corregida pasan todas.
+
+### 13.5 Adaptador contra los 661 documentos reales
+
+Esto resuelve la validación pendiente de §12.3.
+
+| Métrica | Resultado |
+|---|---:|
+| Documentos leídos | 661 |
+| Adaptados correctamente | **661** |
+| Errores de adaptación | **0** |
+| Sin pérdida (adaptados + errores = leídos) | ✅ |
+| Terminales con advertencias | 11 |
+
+Advertencias (no bloqueantes; el valor original se conserva en `valores_originales`):
+
+| Campo | Casos | Advertencia |
+|---|---:|---|
+| `AUTORIZADO` | 6 | Valor `Realiza actividad`, no booleano, que se deja como desconocido (`None`) |
+| `ID_DEPARTAMENTO` | 3 | Código `99` sin correspondencia en el catálogo INEI: es el malecón de **Arica (Chile)** en los cortes 2023–2025 (ver nota de Arica más abajo) |
+| `ES_CONCES` | 2 | `ES_CONCES='0'` (público) inconsistente con `TITULARIDAD='Privado'` |
+
+**Variantes de `TRAFICO` no contempladas por el adaptador.** El adaptador no falla con
+ellas, porque es una categoría abierta, pero quedan **61 categorías distintas** sin
+unificar:
+
+| Tipo | Ejemplos reales (terminales) |
+|---|---|
+| Errata no incluida en `ERRATAS_TRAFICO` | `Cargra fraccionada` (2) |
+| Mayúsculas no unificadas | `CONTENEDORES` (1) frente a `Contenedores` (32); `(Minerales)` frente a `(minerales)` |
+| Listas separadas por **espacios** en lugar de comas (no se dividen) | `Fraccionada Contenedores` (6), `Granel sólido Fraccionada` (3), `Contenedores Fraccionada Pasajeros`, `Fraccionada Contenedores Pasajeros`, `Contenedores Fraccionada Granel líquido Rodante`, `Fraccionada Granel líquido` (1 c/u); **13 en total** |
+| Lista dentro de paréntesis | `Fraccionada (Pasajeros, Contenedores, Rodante)` (1) |
+| Conectores distintos | `Carga fraccionada y pasajeros` (14) frente a `Carga fraccionada - Pasajeros` (4) |
+| Sinónimos o niveles distintos | `Fraccionada` (97) / `Carga fraccionada` (24); `Hidrocarburos` (82) / `Granel líquido (Hidrocarburos)` (80); `Gas Licuado de Petroleo` / `… (GLP)` / `Granel líquido (Gas Licuado de Petroleo)` |
+
+Por eso, para clasificar tráfico (p. ej. contenedores) se usa la **búsqueda de la raíz**
+en cada categoría normalizada (`"contenedor" in clave_comparacion(c)`), no la igualdad
+exacta. El catálogo controlado de tráfico queda como mejora pendiente del adaptador.
+
+**Terminales de Ica (`ID_DEPARTAMENTO = "11"`) por corte.** Son 5 en cada uno de los
+5 cortes:
+
+| Corte | Terminales |
+|---|---|
+| 2022-12-31 | `111MJU0` MINA JUSTA, `111PCO1` GENERAL SAN MARTÍN - PISCO, `111PCO2` PLUSPETROL - PISCO, `111PCO3` PISCO, `111SJA1` SHOUGAN HIERRO PERÚ |
+| 2023-12-31 a 2026-06-30 | `111MJU` Multiboyas Mina Justa, `111PCO1` General San Martín, `111PCO2` Pluspetrol - Pisco, `111PCO3` Multiboyas Pisco, `111SJA1` Shougang Hierro Perú |
+
+El corte de 2022 usa otro código (`111MJU0`), mayúsculas y una errata (`SHOUGAN`). Esto
+confirma que `CODIGO_PUERTO` y `NOMBRE_TERMINAL` no son estables entre cortes (Q1–Q4).
+
+**Terminales marítimos de uso público que admiten contenedores (corte 2026-06-30).**
+Son 7:
+
+| `CODIGO_PUERTO` | Terminal | Departamento | Tráfico (normalizado) |
+|---|---|---|---|
+| `041MRI1` | Matarani (Muelle 1A y 1B) | Arequipa | Granel sólido, Fraccionada, Granel líquido, Contenedores, Pasajeros |
+| `071CLL1-1` | Callao (Terminal Multipropósito Muelle Norte) | Callao | Granel sólido, Fraccionada Contenedores, Rodante, Pasajeros |
+| `071CLL1-2` | Callao (Terminal de Contenedores Muelle Sur) | Callao | Contenedores |
+| `111PCO1` | **General San Martín** | **Ica** | Granel sólido, Fraccionada Contenedores, Rodante, Pasajeros |
+| `181ILO1` | Ilo | Moquegua | Granel sólido, Fraccionada, Contenedores, Granel líquido |
+| `201PAI1` | Paita | Piura | Contenedores, Granel sólido, Granel líquido, Fraccionada |
+| `231ARIC1` | Malecón de Atraque al Servicio del Perú en Arica | Tacna ⚠️ | Contenedores |
+
+> ⚠️ **Arica está en Chile.** El Malecón de Atraque al Servicio del Perú está en el puerto
+> de **Arica (Chile)**: es una instalación al servicio del Perú, no un terminal en
+> territorio peruano. Sus coordenadas están en Arica (−18.47, −70.32). El dataset le asigna
+> `ID_DEPARTAMENTO = "99"` en los cortes 2023, 2024 y 2025 (las **3 advertencias
+> "código 99"** de §13.5 son este terminal) y `"23"` (Tacna) en el corte 2026-06-30. En las
+> estadísticas nacionales debe **diferenciarse** (p. ej. "terminales en el
+> Perú: 6 + 1 instalación al servicio del Perú en el extranjero") y no contarse como
+> terminal de Tacna. El adaptador no lo marca, y el criterio debe aplicarse en la lógica de
+> negocio.
+
+General San Martín (`111PCO1`) sigue siendo el **único terminal de Ica** de uso público
+con contenedores, lo que coincide con §5. Solo se detectan los terminales que declaran
+contenedores en `TRAFICO`: si un terminal `General` o `Multipropósito` también los
+moviera sin declararlo, el dataset no lo refleja.
+
+### 13.6 Limitaciones y deuda técnica actuales
+
+- **TLS intermitente con `shard-00-01`, causa raíz no confirmada.** Con 2 reintentos,
+  `ping` todavía falla en algunas ejecuciones (2 de 6). No se debilitó TLS. Para acotar la
+  causa, el administrador debería revisar el estado y los logs de ese nodo en Atlas, y
+  conviene repetir la prueba desde otra red.
+- **Arica (Chile)** aparece como terminal de Tacna (§13.5). Debe diferenciarse en las
+  estadísticas nacionales.
+- **`TRAFICO` sin catálogo controlado** (§13.5): erratas, listas separadas por espacios y
+  sinónimos. Queda pendiente para cuando se implemente la lógica de negocio.
+- **Advertencias de `AUTORIZADO`, `ID_DEPARTAMENTO=99` y `ES_CONCES`**: son datos de la
+  fuente y se conservan como advertencias. No se corrigen.
+- **Credencial expuesta en el historial (§11)**: el riesgo aceptado sigue vigente. El
+  usuario es de solo lectura, pero con `readAnyDatabase`.

@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import unquote
 
 from pymongo import MongoClient
 from pymongo.collection import Collection
@@ -48,12 +49,14 @@ READ_PREFERENCE = "primaryPreferred"
 TRANSIENT_RETRIES = 2
 RETRY_BACKOFF_SECONDS = 0.5
 
-# Códigos de error de autenticación: 18 (MongoDB) y 8000 (Atlas)
-AUTH_ERROR_CODES = {18, 8000}
+# Código exclusivo de autenticación (AuthenticationFailed). Atlas usa 8000 (AtlasError)
+# para CUALQUIER error propio, por lo que 8000 solo es autenticación si el mensaje lo dice.
+AUTH_FAILED_CODE = 18
 # Usuario autenticado sin permisos sobre la operación (p. ej. intento de escritura)
 UNAUTHORIZED_CODE = 13
 
 _CREDENTIALS_RE = re.compile(r"(mongodb(?:\+srv)?://)[^@/\s]+@", re.IGNORECASE)
+_USERINFO_RE = re.compile(r"://([^:@/\s]+)(?::([^@/\s]*))?@")
 
 
 def redact_uri(text: str) -> str:
@@ -153,6 +156,7 @@ class MongoPortuarioClient:
                 + ", ".join(self.missing_settings)
             )
 
+        error: MongoPortuarioError | None = None
         with self._lock:
             # Doble verificación: otro hilo pudo crearlo mientras esperábamos el lock.
             if self._client is not None:
@@ -171,8 +175,12 @@ class MongoPortuarioClient:
                     connect=False,  # sin red hasta la primera operación
                 )
             except (InvalidURI, ConfigurationError, ValueError) as exc:
-                raise self._translate(exc) from None
-            return self._client
+                error = self._translate(exc)
+            else:
+                return self._client
+        # Se lanza fuera del ``except``: el error seguro no conserva la excepción
+        # original (con la URI) ni en ``__cause__`` ni en ``__context__``.
+        raise error
 
     def get_database(self) -> Database:
         return self._get_client()[self._database_name]
@@ -190,6 +198,7 @@ class MongoPortuarioClient:
         Reintenta errores de red transitorios (p. ej. handshake TLS rechazado de forma
         intermitente). No usar para escrituras: reintentarlas no es seguro.
         """
+        error: MongoPortuarioError | None = None
         for attempt in range(TRANSIENT_RETRIES + 1):
             try:
                 return operation()
@@ -199,15 +208,17 @@ class MongoPortuarioClient:
                 transient = isinstance(exc, AutoReconnect) and not isinstance(
                     exc, ServerSelectionTimeoutError
                 )
-                if transient and attempt < TRANSIENT_RETRIES:
-                    logger.info(
-                        "Error transitorio MongoDB portuario (%s); reintento %d/%d",
-                        type(exc).__name__, attempt + 1, TRANSIENT_RETRIES,
-                    )
-                    self._sleep(RETRY_BACKOFF_SECONDS * (attempt + 1))
-                    continue
-                raise self._translate(exc) from None
-        raise AssertionError("inalcanzable")  # pragma: no cover
+                if not (transient and attempt < TRANSIENT_RETRIES):
+                    error = self._translate(exc)
+                    break
+                logger.info(
+                    "Error transitorio MongoDB portuario (%s); reintento %d/%d",
+                    type(exc).__name__, attempt + 1, TRANSIENT_RETRIES,
+                )
+            self._sleep(RETRY_BACKOFF_SECONDS * (attempt + 1))
+        # Fuera del ``except``: sin __cause__ ni __context__ con la excepción original.
+        assert error is not None
+        raise error
 
     def close(self) -> None:
         """Cierra el cliente y su pool. Es idempotente y seguro entre hilos.
@@ -229,15 +240,26 @@ class MongoPortuarioClient:
         self.close()
 
     # -------------------------------------------------------------- errores
+    def _secrets(self) -> list[str]:
+        """Usuario y contraseña de la URI (crudos y decodificados), de mayor a menor."""
+        match = _USERINFO_RE.search(self._uri)
+        if not match:
+            return []
+        values = {v for part in match.groups() if part for v in (part, unquote(part))}
+        return sorted((v for v in values if len(v) >= 3), key=len, reverse=True)
+
     def _translate(self, exc: Exception) -> MongoPortuarioError:
         detail = redact_uri(str(exc))
         if self._uri:
             detail = detail.replace(self._uri, "<MONGODB_PORTUARIO_URI>")
+        # Además, credenciales sueltas o codificadas (sin esquema mongodb://)
+        for secret in self._secrets():
+            detail = detail.replace(secret, "***")
         logger.warning("Error MongoDB portuario (%s): %s", type(exc).__name__, detail)
 
         message = str(exc).lower()
         if isinstance(exc, OperationFailure) and (
-            exc.code in AUTH_ERROR_CODES
+            exc.code == AUTH_FAILED_CODE
             or "authentication failed" in message
             or "bad auth" in message
         ):

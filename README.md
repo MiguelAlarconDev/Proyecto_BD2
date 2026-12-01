@@ -74,7 +74,8 @@ Proyecto_BD2/
 │   ├── scripts/
 │   │   ├── __init__.py
 │   │   ├── inspect_mongo_agricola.py   # Inspección y validación de fragmentos agrícolas
-│   │   └── inspect_mongo_portuario.py  # Inspección de solo lectura del dataset
+│   │   ├── inspect_mongo_portuario.py  # Inspección de solo lectura del dataset
+│   │   └── validate_portuario_adapter.py  # Revalidación del adaptador con datos reales
 │   ├── tests/
 │   │   ├── __init__.py
 │   │   ├── conftest.py                 # Opción --run-integration
@@ -84,7 +85,8 @@ Proyecto_BD2/
 │   │   ├── test_mongo_portuario_integration.py  # Reales (explícitas)
 │   │   ├── test_mongo_agricola.py      # Unitarias con mocks
 │   │   ├── test_inspect_mongo_agricola.py
-│   │   └── test_mongo_agricola_integration.py   # Reales (explícitas)
+│   │   ├── test_mongo_agricola_integration.py   # Reales (explícitas)
+│   │   └── test_validate_portuario_adapter.py
 │   └── requirements.txt
 ├── docs/
 │   ├── architecture.md
@@ -198,6 +200,21 @@ python -m backend.scripts.inspect_mongo_portuario --samples 5
 
 Los resultados están documentados en [docs/database/mongodb-portuario.md](docs/database/mongodb-portuario.md).
 
+## Revalidación del adaptador portuario
+
+Script de **solo lectura** que lee todos los documentos portuarios, los pasa por el
+adaptador existente y resume: conteos por corte, documentos adaptados, errores,
+advertencias, variantes de `TRAFICO`, terminales de Ica y terminales marítimos públicos con
+contenedores. También verifica que el usuario no tenga permisos de escritura:
+
+```powershell
+python -m backend.scripts.validate_portuario_adapter --json revalidacion_portuaria.json
+```
+
+> La conexión con Atlas presenta errores TLS intermitentes, con causa raíz no confirmada.
+> Si el script termina con `MongoPortuarioConnectionError`, vuelva a ejecutarlo.
+> Resultados: [docs/database/mongodb-portuario.md §13](docs/database/mongodb-portuario.md).
+
 ## Inspección de la base agrícola
 
 Script de **solo lectura** que lista y clasifica las colecciones, cuenta documentos,
@@ -214,6 +231,7 @@ Los resultados están documentados en [docs/database/mongodb-agricola.md](docs/d
 **Fase 1 — Inicialización y estructura base del backend: completada.**
 **Fase 2.1 — Conexión e inspección de MongoDB Atlas portuario: completada.**
 **Fase 2.3 — Conexión e inspección de MongoDB Atlas agrícola: completada.**
+**Fase 2.4 — Revalidación de MongoDB Atlas portuario: completada.**
 
 - [x] Estructura modular del backend
 - [x] Aplicación FastAPI con Swagger y ReDoc
