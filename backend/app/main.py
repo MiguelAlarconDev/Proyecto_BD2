@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from backend.app.core.config import Settings, get_settings
+from backend.app.database.mongo_agricola import MongoAgricolaClient
 from backend.app.database.mongo_portuario import MongoPortuarioClient
 from backend.app.routers import health, root
 
@@ -22,10 +23,13 @@ DESCRIPTION = (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # No se conecta al iniciar: el cliente portuario es diferido y la API debe
+    # No se conecta al iniciar: los clientes MongoDB son diferidos y la API debe
     # arrancar aunque MongoDB no esté configurado o disponible.
     yield
-    app.state.mongo_portuario.close()
+    try:
+        app.state.mongo_portuario.close()
+    finally:
+        app.state.mongo_agricola.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -43,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.mongo_portuario = MongoPortuarioClient.from_settings(settings)
+    app.state.mongo_agricola = MongoAgricolaClient.from_settings(settings)
 
     app.include_router(root.router)
     app.include_router(health.router, prefix=settings.api_prefix)

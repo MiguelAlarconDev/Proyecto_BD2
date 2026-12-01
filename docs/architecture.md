@@ -22,7 +22,7 @@ flowchart LR
         CFG["core/config<br/>(variables de entorno)"] -.-> DB["database<br/>(conexiones)"]
     end
 
-    RA --> MA[("MongoDB Atlas 1<br/>Producción agrícola Ica")]
+    RA --> MA[("MongoDB Atlas 1<br/>CultivoIca_BD<br/>colecciones mensuales + fragmentos")]
     RP --> MP[("MongoDB Atlas 2<br/>Infraestructura portuaria 2022-2026")]
     RS --> PG[("PostgreSQL - Supabase<br/>Datos generados")]
 ```
@@ -31,7 +31,7 @@ flowchart LR
 
 | Base de datos | Tipo | Responsabilidad | Uso por el backend |
 |---|---|---|---|
-| MongoDB Atlas 1 | NoSQL (documentos) | Dataset de lugares de producción agrícola de la región Ica | Solo lectura (fuente externa) |
+| MongoDB Atlas 1 | NoSQL (documentos) | Certificaciones de lugares de producción 2026 (`CultivoIca_BD`): una colección por mes y fragmentos horizontales por provincia | Solo lectura (fuente externa) |
 | MongoDB Atlas 2 | NoSQL (documentos) | Dataset de infraestructura portuaria del Perú, periodo 2022-2026 | Solo lectura (fuente externa) |
 | PostgreSQL (Supabase) | SQL (relacional) | Información generada por el sistema: evaluaciones, estimaciones, recomendaciones | Lectura y escritura |
 
@@ -129,6 +129,8 @@ nombres anteriores son **orientativos**. Se definirán junto con los esquemas re
 | Endpoints `/` y `/api/v1/health` | Implementados |
 | Conexión MongoDB portuario | Implementada en la Fase 2.1 (`database/mongo_portuario.py`, solo lectura) |
 | Esquema portuario real | Documentado en [database/mongodb-portuario.md](database/mongodb-portuario.md) |
-| Conexiones MongoDB agrícola / PostgreSQL | Pendientes |
-| Adaptadores / repositorios / modelos | Portuario: Fase 2.2. Agrícola: pendiente del esquema |
+| Conexión MongoDB agrícola | Implementada en la Fase 2.3 (`database/mongo_agricola.py`, solo lectura, multicolección) |
+| Esquema agrícola real y fragmentación | Documentados en [database/mongodb-agricola.md](database/mongodb-agricola.md) |
+| Conexión PostgreSQL | Pendiente |
+| Adaptadores / repositorios / modelos | Portuario: Fase 2.2. Agrícola: pendiente (esquema ya documentado) |
 | Lógica de negocio | Pendiente |

@@ -27,7 +27,7 @@ producción y generar recomendaciones logísticas preliminares.
 
 | Componente | Tecnología | Responsabilidad |
 |---|---|---|
-| Base de datos agrícola | MongoDB Atlas (1) | Dataset de lugares de producción agrícola de Ica |
+| Base de datos agrícola | MongoDB Atlas (1) | Certificaciones de lugares de producción (SENASA), colecciones mensuales 2026 y fragmentos por provincia |
 | Base de datos portuaria | MongoDB Atlas (2) | Dataset de infraestructura portuaria del Perú (2022-2026) |
 | Base de datos relacional | PostgreSQL (Supabase) | Información generada por el sistema |
 | Backend | Python + FastAPI | Integración de las tres fuentes y lógica de negocio |
@@ -58,6 +58,7 @@ Proyecto_BD2/
 │   │   │   └── config.py        # Configuración desde variables de entorno
 │   │   ├── database/
 │   │   │   ├── __init__.py
+│   │   │   ├── mongo_agricola.py   # Conexión a MongoDB Atlas agrícola (multicolección)
 │   │   │   └── mongo_portuario.py  # Conexión a MongoDB Atlas portuario
 │   │   ├── adapters/            # Traducción de esquemas externos (pendiente)
 │   │   ├── repositories/        # Acceso a datos (pendiente)
@@ -72,6 +73,7 @@ Proyecto_BD2/
 │   │       └── health.py        # GET /api/v1/health
 │   ├── scripts/
 │   │   ├── __init__.py
+│   │   ├── inspect_mongo_agricola.py   # Inspección y validación de fragmentos agrícolas
 │   │   └── inspect_mongo_portuario.py  # Inspección de solo lectura del dataset
 │   ├── tests/
 │   │   ├── __init__.py
@@ -79,11 +81,15 @@ Proyecto_BD2/
 │   │   ├── test_health.py
 │   │   ├── test_mongo_portuario.py     # Unitarias con mocks
 │   │   ├── test_inspect_mongo_portuario.py
-│   │   └── test_mongo_portuario_integration.py  # Reales (explícitas)
+│   │   ├── test_mongo_portuario_integration.py  # Reales (explícitas)
+│   │   ├── test_mongo_agricola.py      # Unitarias con mocks
+│   │   ├── test_inspect_mongo_agricola.py
+│   │   └── test_mongo_agricola_integration.py   # Reales (explícitas)
 │   └── requirements.txt
 ├── docs/
 │   ├── architecture.md
 │   └── database/
+│       ├── mongodb-agricola.md         # Colecciones, esquema y fragmentación
 │       └── mongodb-portuario.md        # Esquema real y calidad de datos
 ├── .env.example
 ├── .gitignore
@@ -192,10 +198,22 @@ python -m backend.scripts.inspect_mongo_portuario --samples 5
 
 Los resultados están documentados en [docs/database/mongodb-portuario.md](docs/database/mongodb-portuario.md).
 
+## Inspección de la base agrícola
+
+Script de **solo lectura** que lista y clasifica las colecciones, cuenta documentos,
+perfila el esquema y valida la fragmentación horizontal por provincia:
+
+```powershell
+python -m backend.scripts.inspect_mongo_agricola --samples 1 --json reporte_agricola.json
+```
+
+Los resultados están documentados en [docs/database/mongodb-agricola.md](docs/database/mongodb-agricola.md).
+
 ## Estado actual del desarrollo
 
 **Fase 1 — Inicialización y estructura base del backend: completada.**
 **Fase 2.1 — Conexión e inspección de MongoDB Atlas portuario: completada.**
+**Fase 2.3 — Conexión e inspección de MongoDB Atlas agrícola: completada.**
 
 - [x] Estructura modular del backend
 - [x] Aplicación FastAPI con Swagger y ReDoc
@@ -204,7 +222,8 @@ Los resultados están documentados en [docs/database/mongodb-portuario.md](docs/
 - [x] Pruebas automatizadas
 - [x] Conexión a MongoDB Atlas portuario (solo lectura) y documentación del esquema real
 - [ ] Modelos, adaptador y repositorio portuarios (Fase 2.2)
-- [ ] Conexión a MongoDB Atlas agrícola (pendiente de credenciales y esquema)
+- [x] Conexión a MongoDB Atlas agrícola (solo lectura), inspección del esquema y validación de la fragmentación horizontal
+- [ ] Modelo, adaptador y repositorio agrícolas
 - [ ] Conexión a PostgreSQL en Supabase (pendiente)
 - [ ] Lógica de negocio agroexportadora
 - [ ] Frontend
