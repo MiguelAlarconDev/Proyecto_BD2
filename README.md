@@ -29,7 +29,7 @@ producción y generar recomendaciones logísticas preliminares.
 |---|---|---|
 | Base de datos agrícola | MongoDB Atlas (1) | Certificaciones de lugares de producción (SENASA), colecciones mensuales 2026 y fragmentos por provincia |
 | Base de datos portuaria | MongoDB Atlas (2) | Dataset de infraestructura portuaria del Perú (2022-2026) |
-| Base de datos relacional | PostgreSQL (Supabase) | Información generada por el sistema |
+| Base de datos relacional | PostgreSQL 17 (Supabase, Session Pooler) | Información generada por el sistema; fragmentación horizontal (rango y lista) y vertical |
 | Backend | Python + FastAPI | Integración de las tres fuentes y lógica de negocio |
 | Frontend | Pendiente | Pendiente de definición |
 
@@ -42,6 +42,7 @@ Detalle completo en [docs/architecture.md](docs/architecture.md).
 - Uvicorn (servidor ASGI)
 - Pydantic / pydantic-settings (validación y configuración)
 - PyMongo 4.20 (MongoDB Atlas)
+- Psycopg 3.3 (PostgreSQL / Supabase, sin ORM)
 - pytest + FastAPI TestClient (pruebas)
 
 ## Estructura de carpetas
@@ -59,7 +60,8 @@ Proyecto_BD2/
 │   │   ├── database/
 │   │   │   ├── __init__.py
 │   │   │   ├── mongo_agricola.py   # Conexión a MongoDB Atlas agrícola (multicolección)
-│   │   │   └── mongo_portuario.py  # Conexión a MongoDB Atlas portuario
+│   │   │   ├── mongo_portuario.py  # Conexión a MongoDB Atlas portuario
+│   │   │   └── postgresql.py       # Cliente PostgreSQL (Supabase), psycopg 3
 │   │   ├── adapters/            # Traducción de esquemas externos (pendiente)
 │   │   ├── repositories/        # Acceso a datos (pendiente)
 │   │   ├── models/              # Modelos de dominio (pendiente)
@@ -75,7 +77,8 @@ Proyecto_BD2/
 │   │   ├── __init__.py
 │   │   ├── inspect_mongo_agricola.py   # Inspección y validación de fragmentos agrícolas
 │   │   ├── inspect_mongo_portuario.py  # Inspección de solo lectura del dataset
-│   │   └── validate_portuario_adapter.py  # Revalidación del adaptador con datos reales
+│   │   ├── validate_portuario_adapter.py  # Revalidación del adaptador con datos reales
+│   │   └── inspect_postgresql.py       # Inspección de solo lectura de PostgreSQL
 │   ├── tests/
 │   │   ├── __init__.py
 │   │   ├── conftest.py                 # Opción --run-integration
@@ -86,13 +89,17 @@ Proyecto_BD2/
 │   │   ├── test_mongo_agricola.py      # Unitarias con mocks
 │   │   ├── test_inspect_mongo_agricola.py
 │   │   ├── test_mongo_agricola_integration.py   # Reales (explícitas)
-│   │   └── test_validate_portuario_adapter.py
+│   │   ├── test_validate_portuario_adapter.py
+│   │   ├── test_postgresql.py          # Unitarias (connect falso)
+│   │   ├── test_inspect_postgresql.py
+│   │   └── test_postgresql_integration.py  # Reales (explícitas, solo lectura)
 │   └── requirements.txt
 ├── docs/
 │   ├── architecture.md
 │   └── database/
 │       ├── mongodb-agricola.md         # Colecciones, esquema y fragmentación
-│       └── mongodb-portuario.md        # Esquema real y calidad de datos
+│       ├── mongodb-portuario.md        # Esquema real y calidad de datos
+│       └── postgresql-supabase.md      # Esquema real, fragmentación y seguridad
 ├── .env.example
 ├── .gitignore
 ├── pytest.ini
@@ -215,6 +222,22 @@ python -m backend.scripts.validate_portuario_adapter --json revalidacion_portuar
 > Si el script termina con `MongoPortuarioConnectionError`, vuelva a ejecutarlo.
 > Resultados: [docs/database/mongodb-portuario.md §13](docs/database/mongodb-portuario.md).
 
+## Inspección de PostgreSQL (Supabase)
+
+`POSTGRESQL_URI` debe ser la URI del **Session Pooler** de Supabase (IPv4). La conexión
+directa `db.<ref>.supabase.co` solo tiene IPv6 y falla en redes sin IPv6. El cliente
+exige TLS (`sslmode=require` o superior).
+
+Script de **solo lectura** (una transacción `READ ONLY`) que inventaría tablas, columnas,
+restricciones, índices, triggers, RLS y privilegios, y valida las fragmentaciones:
+
+```powershell
+python -m backend.scripts.inspect_postgresql --json reporte_postgresql.json
+python -m pytest backend/tests/test_postgresql_integration.py --run-integration -v
+```
+
+Resultados: [docs/database/postgresql-supabase.md](docs/database/postgresql-supabase.md).
+
 ## Inspección de la base agrícola
 
 Script de **solo lectura** que lista y clasifica las colecciones, cuenta documentos,
@@ -232,6 +255,7 @@ Los resultados están documentados en [docs/database/mongodb-agricola.md](docs/d
 **Fase 2.1 — Conexión e inspección de MongoDB Atlas portuario: completada.**
 **Fase 2.3 — Conexión e inspección de MongoDB Atlas agrícola: completada.**
 **Fase 2.4 — Revalidación de MongoDB Atlas portuario: completada.**
+**Fase 2.5 — Conexión e inspección de PostgreSQL (Supabase): completada (tablas vacías).**
 
 - [x] Estructura modular del backend
 - [x] Aplicación FastAPI con Swagger y ReDoc
@@ -242,6 +266,8 @@ Los resultados están documentados en [docs/database/mongodb-agricola.md](docs/d
 - [ ] Modelos, adaptador y repositorio portuarios (Fase 2.2)
 - [x] Conexión a MongoDB Atlas agrícola (solo lectura), inspección del esquema y validación de la fragmentación horizontal
 - [ ] Modelo, adaptador y repositorio agrícolas
-- [ ] Conexión a PostgreSQL en Supabase (pendiente)
+- [x] Conexión a PostgreSQL en Supabase (solo lectura), inspección del esquema y validación estructural de las fragmentaciones
+- [ ] Demostración de las fragmentaciones PostgreSQL con registros (tablas vacías)
+- [ ] CRUD sobre PostgreSQL
 - [ ] Lógica de negocio agroexportadora
 - [ ] Frontend

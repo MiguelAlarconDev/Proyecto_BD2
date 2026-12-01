@@ -12,6 +12,10 @@ pydantic-settings==2.16.3
 pymongo==4.20.2
 dnspython==2.9.2
 
+# PostgreSQL (Supabase) sin ORM. El extra [binary] instala psycopg-binary (libpq
+# incluida; hay wheel para Python 3.14 en Windows). En Windows añade tzdata.
+psycopg[binary]==3.3.9
+
 # Pruebas automatizadas (httpx es requerido por fastapi.testclient)
 pytest==9.2.0
 httpx==0.28.1

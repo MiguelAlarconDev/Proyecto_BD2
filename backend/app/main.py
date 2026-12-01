@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from backend.app.core.config import Settings, get_settings
 from backend.app.database.mongo_agricola import MongoAgricolaClient
 from backend.app.database.mongo_portuario import MongoPortuarioClient
+from backend.app.database.postgresql import PostgreSQLClient
 from backend.app.routers import health, root
 
 DESCRIPTION = (
@@ -48,6 +49,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.mongo_portuario = MongoPortuarioClient.from_settings(settings)
     app.state.mongo_agricola = MongoAgricolaClient.from_settings(settings)
+    # Conexiones PostgreSQL bajo demanda (una por operación): no hay nada que cerrar
+    # en el lifespan y crear el cliente no abre conexiones.
+    app.state.postgresql = PostgreSQLClient.from_settings(settings)
 
     app.include_router(root.router)
     app.include_router(health.router, prefix=settings.api_prefix)

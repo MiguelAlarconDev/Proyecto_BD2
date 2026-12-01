@@ -24,7 +24,7 @@ flowchart LR
 
     RA --> MA[("MongoDB Atlas 1<br/>CultivoIca_BD<br/>colecciones mensuales + fragmentos")]
     RP --> MP[("MongoDB Atlas 2<br/>Infraestructura portuaria 2022-2026")]
-    RS --> PG[("PostgreSQL - Supabase<br/>Datos generados")]
+    RS --> PG[("PostgreSQL 17 - Supabase<br/>Session Pooler (IPv4)<br/>Datos generados")]
 ```
 
 ## 2. Responsabilidad de cada base de datos
@@ -50,7 +50,7 @@ las fuentes MongoDB, sino que se adapta a los esquemas reales que reciba.
 | Repositories | `repositories/` | Ejecutar consultas y persistencia por fuente de datos | Reglas de negocio |
 | Adapters | `adapters/` | Traducir documentos externos a modelos internos | Acceso a red / BD |
 | Models | `models/` | Definir entidades del dominio independientes de la BD | Detalles de almacenamiento |
-| Database | `database/` | Crear y cerrar conexiones (clientes Mongo y engine SQL) | Consultas de negocio |
+| Database | `database/` | Crear y cerrar conexiones (clientes Mongo y cliente PostgreSQL con psycopg) | Consultas de negocio |
 
 El flujo de dependencias es unidireccional:
 `routers → services → repositories → (adapters) → database`.
@@ -95,7 +95,7 @@ información:
 - `RepositorioPortuario`: consultas a MongoDB Atlas 2 (lectura).
 - Repositorios relacionales: lectura y escritura en PostgreSQL (Supabase).
 
-Los servicios dependen de los repositorios y no de PyMongo ni de SQLAlchemy. Los
+Los servicios dependen de los repositorios y no de PyMongo ni de psycopg (no se usa ORM). Los
 nombres anteriores son **orientativos**. Se definirán junto con los esquemas reales.
 
 ## 7. Integración futura entre SQL y NoSQL
@@ -131,6 +131,7 @@ nombres anteriores son **orientativos**. Se definirán junto con los esquemas re
 | Esquema portuario real | Documentado en [database/mongodb-portuario.md](database/mongodb-portuario.md) |
 | Conexión MongoDB agrícola | Implementada en la Fase 2.3 (`database/mongo_agricola.py`, solo lectura, multicolección) |
 | Esquema agrícola real y fragmentación | Documentados en [database/mongodb-agricola.md](database/mongodb-agricola.md) |
-| Conexión PostgreSQL | Pendiente |
+| Conexión PostgreSQL | Implementada en la Fase 2.5 (`database/postgresql.py`, psycopg 3 sin ORM, TLS, transacciones `READ ONLY` por defecto) |
+| Esquema PostgreSQL real y fragmentaciones | Documentados en [database/postgresql-supabase.md](database/postgresql-supabase.md) (estructura validada; tablas vacías) |
 | Adaptadores / repositorios / modelos | Portuario: Fase 2.2. Agrícola: pendiente (esquema ya documentado) |
 | Lógica de negocio | Pendiente |
